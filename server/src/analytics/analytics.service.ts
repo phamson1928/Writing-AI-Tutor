@@ -26,9 +26,9 @@ export class AnalyticsService {
     const task1Count = essays.filter((e) => e.prompt.taskType === 'TASK_1').length;
     const task2Count = essays.filter((e) => e.prompt.taskType === 'TASK_2').length;
 
-    // 3. Evaluations stats
+    // 3. Evaluations stats (ordered newest first)
     const evaluations = await this.prisma.evaluation.findMany({
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       include: {
         essay: {
           select: {
@@ -111,7 +111,7 @@ export class AnalyticsService {
 
   async getBandTrend() {
     const evaluations = await this.prisma.evaluation.findMany({
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       include: {
         essay: {
           select: {

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useEditor, EditorContent, BubbleMenu } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -26,6 +26,8 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
   onInlineAction,
   onSaveToNotebook,
 }) => {
+  const lastSelectedTextRef = useRef('');
+
   const calculateWords = (text: string) => {
     const clean = text.replace(/<[^>]*>/g, ' ').replace(/[#*_`]/g, '');
     const matches = clean.match(/\b[a-zA-Z0-9'-]+\b/g);
@@ -51,6 +53,15 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
           'min-h-[380px] p-4 text-base leading-relaxed text-zinc-800 outline-none font-sans focus:outline-none',
       },
     },
+    onSelectionUpdate: ({ editor }) => {
+      const { from, to } = editor.state.selection;
+      if (from !== to) {
+        const text = editor.state.doc.textBetween(from, to, ' ').trim();
+        if (text) {
+          lastSelectedTextRef.current = text;
+        }
+      }
+    },
     onUpdate: ({ editor }) => {
       const text = editor.getText();
       const words = calculateWords(text);
@@ -69,7 +80,8 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
 
   const getSelectedText = () => {
     const { from, to } = editor.state.selection;
-    return editor.state.doc.textBetween(from, to, ' ');
+    const current = editor.state.doc.textBetween(from, to, ' ').trim();
+    return current || lastSelectedTextRef.current;
   };
 
   return (
@@ -131,6 +143,7 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
       >
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             const selected = getSelectedText();
             if (selected) onInlineAction('FIX_ERRORS', selected);
@@ -146,6 +159,7 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
 
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             const selected = getSelectedText();
             if (selected) onInlineAction('UPGRADE_SENTENCE', selected);
@@ -161,6 +175,7 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
 
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             const selected = getSelectedText();
             if (selected) onSaveToNotebook(selected);

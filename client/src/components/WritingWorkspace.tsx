@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Essay, TutorMessage } from '../types';
 import {
   Mic,
@@ -10,6 +11,9 @@ import {
   BookMarked,
   Lightbulb,
   Maximize2,
+  Minimize2,
+  ZoomIn,
+  ZoomOut,
   ChevronDown,
   ChevronUp,
   Loader2,
@@ -22,6 +26,10 @@ import {
   Volume2,
   LogOut,
   Trash2,
+  X,
+  MessageSquare,
+  Eye,
+  BookOpen,
 } from 'lucide-react';
 import { SaveNotebookModal } from './SaveNotebookModal';
 import { TipTapEditor } from './TipTapEditor';
@@ -46,6 +54,33 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
   const [aimBand, setAimBand] = useState<number>(essay.aimBand || 7.0);
   const [savingStatus, setSavingStatus] = useState<'SAVED' | 'SAVING' | 'DIRTY'>('SAVED');
   const [isEvaluating, setIsEvaluating] = useState(false);
+
+  // Layout state: Fullscreen, Chat Drawer, Width mode & Flexible Chart view
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatWidthMode, setChatWidthMode] = useState<'normal' | 'wide' | 'full'>('normal');
+  const [isImageZoomed, setIsImageZoomed] = useState(false);
+  const [lightboxZoom, setLightboxZoom] = useState(1);
+  const [chartSizeMode, setChartSizeMode] = useState<'compact' | 'medium' | 'expanded'>('compact');
+
+  // Fullscreen event listener
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullScreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const toggleFullScreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+  };
 
   // Timer state
   const isTask1 = essay.prompt.taskType === 'TASK_1';
@@ -72,7 +107,7 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
   const recognitionRef = useRef<any>(null);
 
   // Task 1 Chart toggle
-  const [showChartDetails, setShowChartDetails] = useState(false);
+  const [showChartDetails, setShowChartDetails] = useState(true);
   const [frequentErrors, setFrequentErrors] = useState<Array<{ type: string; count: number }>>([]);
 
   // Parsed Task 1 Chart Data if present (Safely normalized)
@@ -246,6 +281,29 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
     }
   };
 
+  // Delete only current essay draft/submission
+  const handleDeleteCurrentEssay = async () => {
+    const confirmed = window.confirm(
+      'Bạn có chắc chắn muốn xóa bài viết này không? Đề thi vẫn sẽ được lưu lại trong kho đề.'
+    );
+    if (!confirmed) return;
+
+    try {
+      const res = await fetch(`/api/essays/${essay.id}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        onCloseEssay?.();
+      } else {
+        const err = await res.json().catch(() => null);
+        alert(`Không thể xóa bài: ${err?.message || 'Lỗi server'}`);
+      }
+    } catch (err) {
+      console.error('Delete essay failed:', err);
+      alert('Lỗi kết nối khi xóa bài viết.');
+    }
+  };
+
   // Fetch top frequent errors for personalized proactive reminder
   useEffect(() => {
     fetch('/api/errors/frequent?limit=2')
@@ -409,6 +467,7 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
       createdAt: new Date().toISOString(),
     };
 
+    setIsChatOpen(true);
     setMessages((prev) => [...prev, userMsg]);
     setInputMessage('');
     setIsStreaming(true);
@@ -475,16 +534,20 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
 
   // Trigger In-line action from Bubble Menu (Clean 2-part workflow)
   const handleInlineAction = async (
-    actionType: 'FIX_ERRORS' | 'UPGRADE_SENTENCE' | string,
+    actionType: 'FIX_ERRORS' | 'UPGRADE_SENTENCE',
     overrideText?: string,
   ) => {
-    const targetText = overrideText || selectedText;
-    if (!targetText || isStreaming) return;
+    const targetText = (overrideText || selectedText || '').trim();
+    if (!targetText) {
+      alert('Vui lòng bôi đen một câu hoặc cụm từ bạn muốn kiểm tra / nâng cấp trước!');
+      return;
+    }
+    if (isStreaming) return;
 
     const isUpgrade = actionType === 'UPGRADE_SENTENCE';
     const actionTitle = isUpgrade
-      ? `✨ Nâng cấp câu & Collocations chuẩn Aim Band ${aimBand.toFixed(1)}: "${targetText}"`
-      : `🔍 Sửa lỗi toàn diện (Ngữ pháp, chính tả & Collocations): "${targetText}"`;
+      ? `✨ Nâng cấp câu (Aim Band ${aimBand.toFixed(1)})`
+      : '🔍 Kiểm tra & Sửa lỗi câu';
 
     const userMsg: TutorMessage = {
       id: Date.now().toString(),
@@ -495,6 +558,7 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
       createdAt: new Date().toISOString(),
     };
 
+    setIsChatOpen(true);
     setMessages((prev) => [...prev, userMsg]);
     setIsStreaming(true);
     setStreamingText('');
@@ -593,130 +657,274 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
   };
 
   return (
-    <div className="max-w-[1600px] mx-auto py-6 px-4 animate-pop-in">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN: Writing Canvas (Cols 7) */}
-        <div className="lg:col-span-7 space-y-4">
-          {/* Card Đề Bài & Thông Tin Đầu Bài */}
-          <div className="card-neo p-5 relative overflow-hidden bg-white">
-            {/* Top Bar Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-retro-border pb-3 mb-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="bg-[#285737] text-white text-[11px] font-pixel font-bold px-2.5 py-0.5 rounded-lg border border-retro-border">
-                  {essay.prompt.taskType}
-                </span>
-                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full border border-retro-border bg-emerald-100 text-emerald-800">
-                  {essay.prompt.category}
-                </span>
+    <div className="max-w-[1750px] mx-auto py-3 px-3 sm:px-5 animate-pop-in flex flex-col h-[calc(100vh-20px)]">
+      {/* TOP CONTROL BAR (Full Width) */}
+      <div className="w-full bg-white card-neo px-4 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-3 shadow-neo-sm shrink-0">
+        {/* Left: Badges & Aim Band */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="bg-[#285737] text-white text-[11px] font-pixel font-bold px-2.5 py-0.5 rounded-lg border border-retro-border">
+            {essay.prompt.taskType}
+          </span>
+          {essay.prompt.taskSubtype && (
+            <span className="text-[11px] font-black px-2.5 py-0.5 rounded-lg border border-retro-border bg-amber-100 text-amber-900 shadow-neo-sm">
+              {essay.prompt.taskSubtype.replace('TASK1_', '').replace('T2_', '')}
+            </span>
+          )}
+          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full border border-retro-border bg-emerald-100 text-emerald-800">
+            {essay.prompt.category}
+          </span>
 
-                {/* Aim Band Selector */}
-                <div className="flex items-center gap-1 bg-slate-50 px-2.5 py-1 rounded-xl border-2 border-retro-border shadow-neo-sm">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase">MỤC TIÊU:</span>
-                  <select
-                    value={aimBand}
-                    onChange={(e) => setAimBand(parseFloat(e.target.value))}
-                    className="font-black text-xs text-[#285737] outline-none bg-transparent cursor-pointer"
-                  >
-                    <option value={6.0}>Band 6.0</option>
-                    <option value={6.5}>Band 6.5</option>
-                    <option value={7.0}>Band 7.0</option>
-                    <option value={7.5}>Band 7.5</option>
-                    <option value={8.0}>Band 8.0</option>
-                    <option value={8.5}>Band 8.5</option>
-                  </select>
-                </div>
-              </div>
+          {/* Aim Band Selector */}
+          <div className="flex items-center gap-1 bg-slate-50 px-2.5 py-1 rounded-xl border-2 border-retro-border shadow-neo-sm">
+            <span className="text-[10px] font-bold text-slate-500 uppercase">MỤC TIÊU:</span>
+            <select
+              value={aimBand}
+              onChange={(e) => setAimBand(parseFloat(e.target.value))}
+              className="font-black text-xs text-[#285737] outline-none bg-transparent cursor-pointer"
+            >
+              <option value={6.0}>Band 6.0</option>
+              <option value={6.5}>Band 6.5</option>
+              <option value={7.0}>Band 7.0</option>
+              <option value={7.5}>Band 7.5</option>
+              <option value={8.0}>Band 8.0</option>
+              <option value={8.5}>Band 8.5</option>
+            </select>
+          </div>
+        </div>
 
-              {/* Timer & Autosave Status & Exit */}
-              <div className="flex items-center gap-2.5">
-                {/* Timer Pill */}
-                <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border-2 border-retro-border shadow-neo-sm text-xs font-bold font-mono">
-                  <Clock className="w-3.5 h-3.5 text-zinc-600" />
-                  <span className={secondsLeft < 300 ? 'text-red-600 animate-pulse font-black' : 'text-zinc-800'}>
-                    {formatTimer(secondsLeft)}
-                  </span>
-                  <button
-                    onClick={() => setIsTimerRunning(!isTimerRunning)}
-                    className="text-zinc-500 hover:text-zinc-900 ml-1"
-                    title={isTimerRunning ? 'Tạm dừng' : 'Tiếp tục'}
-                  >
-                    {isTimerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 fill-zinc-700" />}
-                  </button>
-                </div>
+        {/* Right: Timer, Autosave, AI Tutor Toggle, Delete & Exit */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Timer Pill */}
+          <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border-2 border-retro-border shadow-neo-sm text-xs font-bold font-mono">
+            <Clock className="w-3.5 h-3.5 text-zinc-600" />
+            <span className={secondsLeft < 300 ? 'text-red-600 animate-pulse font-black' : 'text-zinc-800'}>
+              {formatTimer(secondsLeft)}
+            </span>
+            <button
+              onClick={() => setIsTimerRunning(!isTimerRunning)}
+              className="text-zinc-500 hover:text-zinc-900 ml-1"
+              title={isTimerRunning ? 'Tạm dừng' : 'Tiếp tục'}
+            >
+              {isTimerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 fill-zinc-700" />}
+            </button>
+          </div>
 
-                {/* Autosave status indicator */}
-                <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-500">
-                  {savingStatus === 'SAVING' ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
-                      <span className="hidden sm:inline">Đang lưu...</span>
-                    </>
-                  ) : savingStatus === 'SAVED' ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span className="hidden sm:inline">Đã lưu</span>
-                    </>
-                  ) : (
-                    <span className="hidden sm:inline">Đã sửa...</span>
-                  )}
-                </div>
+          {/* Autosave status indicator */}
+          <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-500">
+            {savingStatus === 'SAVING' ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                <span className="hidden sm:inline">Đang lưu...</span>
+              </>
+            ) : savingStatus === 'SAVED' ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden sm:inline">Đã lưu</span>
+              </>
+            ) : (
+              <span className="hidden sm:inline">Đã sửa...</span>
+            )}
+          </div>
 
-                {/* Delete Prompt Button */}
-                <button
-                  type="button"
-                  onClick={handleDeleteCurrentPrompt}
-                  className="px-2.5 py-1 rounded-xl border-2 border-retro-border bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-400 font-extrabold text-xs flex items-center gap-1 shadow-neo-sm active:translate-y-0.5 transition-all text-slate-500"
-                  title="Xóa vĩnh viễn đề thi này"
-                >
-                  <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                  <span className="hidden sm:inline">Xóa đề</span>
-                </button>
+          {/* AI Tutor Toggle Drawer Button */}
+          <button
+            type="button"
+            onClick={() => setIsChatOpen(!isChatOpen)}
+            className={`px-3 py-1 rounded-xl border-2 border-retro-border font-black text-xs flex items-center gap-1.5 shadow-neo-sm active:translate-y-0.5 transition-all ${
+              isChatOpen
+                ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-500'
+                : 'bg-white hover:bg-amber-50 text-slate-900'
+            }`}
+            title={isChatOpen ? 'Thu gọn bảng gia sư AI' : 'Mở bảng gia sư AI'}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-600 fill-amber-400" />
+            <span>Gia Sư AI</span>
+            {messages.length > 0 && (
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            )}
+          </button>
 
-                {/* Exit Draft Button */}
-                <button
-                  type="button"
-                  onClick={handleExitWorkspace}
-                  className="px-3 py-1 rounded-xl border-2 border-retro-border bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-400 font-extrabold text-xs flex items-center gap-1.5 shadow-neo-sm active:translate-y-0.5 transition-all text-slate-700"
-                  title="Lưu bản nháp và quay lại Kho đề thi"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Đóng & Thoát</span>
-                </button>
-              </div>
-            </div>
+          {/* Fullscreen CD-IELTS Mode Toggle Button */}
+          <button
+            type="button"
+            onClick={toggleFullScreen}
+            className={`px-2.5 py-1 rounded-xl border-2 border-retro-border font-extrabold text-xs flex items-center gap-1.5 shadow-neo-sm active:translate-y-0.5 transition-all ${
+              isFullScreen ? 'bg-amber-100 text-amber-950 border-amber-500' : 'bg-white hover:bg-slate-100 text-slate-800'
+            }`}
+            title={isFullScreen ? 'Thoát chế độ toàn màn hình (Esc)' : 'Chế độ toàn màn hình (Thi thật CD-IELTS)'}
+          >
+            {isFullScreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5 text-amber-900" />
+                <span className="hidden sm:inline">Thu nhỏ</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5 text-zinc-700" />
+                <span className="hidden sm:inline">Toàn màn hình</span>
+              </>
+            )}
+          </button>
 
-            {/* Title & Question */}
-            <h2 className="font-black text-base text-slate-900 mb-2">{essay.prompt.title}</h2>
-            <div className="text-xs sm:text-sm text-slate-800 leading-relaxed font-medium bg-slate-50 p-4 rounded-2xl border-2 border-slate-900 border-l-4 border-l-[#285737] shadow-sm">
-              {essay.prompt.questionText}
-            </div>
+          {/* Delete Essay Button */}
+          <button
+            type="button"
+            onClick={handleDeleteCurrentEssay}
+            className="px-2.5 py-1 rounded-xl border-2 border-retro-border bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-400 font-extrabold text-xs flex items-center gap-1 shadow-neo-sm active:translate-y-0.5 transition-all text-slate-500"
+            title="Xóa bài viết này khỏi hệ thống"
+          >
+            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+            <span className="hidden sm:inline">Xóa bài</span>
+          </button>
 
-            {/* Task 1 Visual Chart Preview if available */}
+          {/* Delete Prompt Button */}
+          <button
+            type="button"
+            onClick={handleDeleteCurrentPrompt}
+            className="px-2.5 py-1 rounded-xl border-2 border-retro-border bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-400 font-extrabold text-xs flex items-center gap-1 shadow-neo-sm active:translate-y-0.5 transition-all text-slate-500"
+            title="Xóa vĩnh viễn đề thi này"
+          >
+            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+            <span className="hidden sm:inline">Xóa đề</span>
+          </button>
+
+          {/* Exit Draft Button */}
+          <button
+            type="button"
+            onClick={handleExitWorkspace}
+            className="px-3 py-1 rounded-xl border-2 border-retro-border bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-400 font-extrabold text-xs flex items-center gap-1.5 shadow-neo-sm active:translate-y-0.5 transition-all text-slate-700"
+            title="Lưu bản nháp và quay lại Kho đề thi"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Đóng & Thoát</span>
+          </button>
+        </div>
+      </div>
+
+      {/* CD-IELTS SPLIT SCREEN: LEFT = PROMPT & VISUAL, RIGHT = WRITING CANVAS */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 flex-1 min-h-0 overflow-hidden">
+        {/* LEFT COLUMN: Prompt, Question & Task 1 Visual Data */}
+        <div className="h-full flex flex-col card-neo p-4 bg-white overflow-hidden shadow-neo-sm">
+          {/* Header of Left Column */}
+          <div className="flex items-center justify-between border-b-2 border-retro-border pb-2.5 mb-3 shrink-0">
+            <span className="text-xs font-black uppercase tracking-wider text-zinc-700 flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-[#285737]" />
+              <span>Đề Bài Thi (Question Sheet)</span>
+            </span>
             {isTask1 && essay.prompt.imageUrl && (
-              <div className="mt-3 pt-3 border-t-2 border-retro-border">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-black text-zinc-800 flex items-center gap-1.5">
-                    <span>📊 Biểu Đồ Task 1</span>
-                  </span>
-                  <button
-                    onClick={() => setShowChartDetails(!showChartDetails)}
-                    className="text-[11px] font-bold text-retro-navy hover:underline flex items-center gap-1"
-                  >
-                    {showChartDetails ? 'Thu gọn số liệu' : 'Xem số liệu bóc tách từ Vision AI'}
-                    {showChartDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                  </button>
+              <button
+                type="button"
+                onClick={() => setIsImageZoomed(true)}
+                className="text-[11px] font-black px-2.5 py-1 rounded-xl border border-retro-border bg-amber-50 hover:bg-amber-100 text-amber-900 flex items-center gap-1 shadow-neo-sm active:translate-y-0.5 transition-all"
+                title="Xem hình phóng to toàn màn hình"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+                <span>Phóng to biểu đồ</span>
+              </button>
+            )}
+          </div>
+
+          {/* Scrollable Content inside Left Column */}
+          <div className="flex-1 overflow-y-auto pr-1 space-y-3.5">
+            {/* Title & Question */}
+            <div>
+              <h2 className="font-black text-sm sm:text-base text-slate-900 mb-1.5">
+                {essay.prompt.title}
+              </h2>
+              <div className="text-xs sm:text-sm text-slate-800 leading-relaxed font-medium bg-slate-50 p-3.5 rounded-2xl border-2 border-slate-900 border-l-4 border-l-[#285737] shadow-xs">
+                {essay.prompt.questionText}
+              </div>
+            </div>
+
+            {/* Task 1 Visual Graphic & Data Extraction */}
+            {isTask1 && essay.prompt.imageUrl && (
+              <div className="pt-2 border-t-2 border-retro-border space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-black text-zinc-800 flex items-center gap-1.5">
+                      <span>📊 Biểu Đồ Minh Họa</span>
+                    </span>
+                    {/* Flexible Size Selector for All Chart/Map Shapes */}
+                    <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-300 text-[10px] font-black">
+                      <button
+                        type="button"
+                        onClick={() => setChartSizeMode('compact')}
+                        className={`px-2 py-0.5 rounded transition-all ${
+                          chartSizeMode === 'compact' ? 'bg-white shadow-xs text-slate-950 font-black' : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                        title="Thu gọn ảnh để nhìn rõ ngay các số liệu và thông tin bên dưới"
+                      >
+                        Gọn
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChartSizeMode('medium')}
+                        className={`px-2 py-0.5 rounded transition-all ${
+                          chartSizeMode === 'medium' ? 'bg-white shadow-xs text-slate-950 font-black' : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                        title="Kích thước vừa vặn cân bằng"
+                      >
+                        Vừa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChartSizeMode('expanded')}
+                        className={`px-2 py-0.5 rounded transition-all ${
+                          chartSizeMode === 'expanded' ? 'bg-white shadow-xs text-slate-950 font-black' : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                        title="Hiển thị ảnh lớn trực tiếp"
+                      >
+                        Lớn
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { setIsImageZoomed(true); setLightboxZoom(1); }}
+                      className="text-[11px] font-black px-2 py-0.5 rounded-lg border border-retro-border bg-amber-50 hover:bg-amber-100 text-amber-900 flex items-center gap-1 shadow-neo-sm active:translate-y-0.5 transition-all"
+                      title="Xem hình phóng to toàn màn hình"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                      <span>Phóng to</span>
+                    </button>
+                    <button
+                      onClick={() => setShowChartDetails(!showChartDetails)}
+                      className="text-[11px] font-bold text-retro-navy hover:underline flex items-center gap-1"
+                    >
+                      {showChartDetails ? 'Ẩn số liệu' : 'Hiện số liệu'}
+                      {showChartDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="rounded-2xl border-2 border-retro-border overflow-hidden bg-white max-h-56 flex items-center justify-center p-2">
+                {/* Clickable Graphic Image Preview - Responsive & Flexible Containment */}
+                <div
+                  onClick={() => { setIsImageZoomed(true); setLightboxZoom(1); }}
+                  className={`relative group rounded-2xl border-2 border-retro-border overflow-hidden bg-slate-50 flex items-center justify-center p-2 cursor-zoom-in hover:border-amber-500 transition-all shadow-xs ${
+                    chartSizeMode === 'compact'
+                      ? 'h-36 sm:h-44'
+                      : chartSizeMode === 'medium'
+                      ? 'h-56 sm:h-64'
+                      : 'h-80 sm:h-96'
+                  }`}
+                  title="Bấm vào để phóng to toàn màn hình"
+                >
                   <img
                     src={essay.prompt.imageUrl}
                     alt="Task 1 Chart"
-                    className="max-h-52 w-auto object-contain"
+                    className="max-h-full max-w-full w-auto h-auto object-contain transition-transform group-hover:scale-[1.01]"
                   />
+                  <div className="absolute bottom-2 right-2 px-2 py-1 bg-black/75 backdrop-blur-xs text-white rounded-lg text-[10px] font-bold flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <ZoomIn className="w-3 h-3" />
+                    <span>Bấm để phóng to</span>
+                  </div>
                 </div>
 
+                {/* Collapsible Vision Data Ground Truth */}
                 {showChartDetails && (
-                  <div className="mt-3 p-4 bg-amber-50/95 rounded-2xl border-2 border-retro-border text-xs text-slate-900 space-y-3 shadow-neo-sm">
+                  <div className="p-3.5 bg-amber-50/95 rounded-2xl border-2 border-retro-border text-xs text-slate-900 space-y-3 shadow-neo-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 pb-2">
                       <div className="flex items-center gap-2">
                         <span className="text-sm">🤖</span>
@@ -907,7 +1115,7 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
                             {parsedChartData.main_subject && (
                               <div className="bg-white p-2.5 rounded-xl border border-amber-200/80 shadow-xs">
                                 <span className="font-extrabold text-[11px] text-amber-950 block mb-0.5">
-                                  🎯 Đối tượng đo lường & Mốc thời gian:
+                                  🎯 Đối tượng & Mốc thời gian:
                                 </span>
                                 <span className="text-slate-800 font-medium text-xs">
                                   {parsedChartData.main_subject}
@@ -918,7 +1126,11 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
                             {parsedChartData.key_trends && Array.isArray(parsedChartData.key_trends) && (
                               <div className="bg-white p-2.5 rounded-xl border border-amber-200/80 shadow-xs">
                                 <span className="font-extrabold text-[11px] text-amber-950 block mb-1">
-                                  📈 Xu hướng lớn (Overall Trends):
+                                  {((parsedChartData.chart_type || '').toLowerCase().includes('map') || essay.prompt.taskSubtype === 'TASK1_MAP')
+                                    ? '🗺️ Chuyển biến quy hoạch tổng thể (Macro Transformation):'
+                                    : ((parsedChartData.chart_type || '').toLowerCase().includes('process') || essay.prompt.taskSubtype === 'TASK1_PROCESS')
+                                    ? '🔄 Tính chất & Số giai đoạn quy trình (Process Nature):'
+                                    : '📈 Xu hướng lớn (Overall Trends):'}
                                 </span>
                                 <ul className="list-disc pl-4 space-y-1 text-slate-700 font-medium text-xs">
                                   {parsedChartData.key_trends.map((trend: string, idx: number) => (
@@ -931,7 +1143,11 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
                             {parsedChartData.significant_data_points && Array.isArray(parsedChartData.significant_data_points) && (
                               <div className="bg-white p-2.5 rounded-xl border border-amber-200/80 shadow-xs">
                                 <span className="font-extrabold text-[11px] text-amber-950 block mb-1">
-                                  🔢 Các mốc số liệu nổi bật (Key Figures):
+                                  {((parsedChartData.chart_type || '').toLowerCase().includes('map') || essay.prompt.taskSubtype === 'TASK1_MAP')
+                                    ? '📍 Các thay đổi không gian & công trình chính (Key Structural Changes):'
+                                    : ((parsedChartData.chart_type || '').toLowerCase().includes('process') || essay.prompt.taskSubtype === 'TASK1_PROCESS')
+                                    ? '⚙️ Các bước & công đoạn trong quy trình (Process Stages):'
+                                    : '🔢 Các mốc số liệu nổi bật (Key Figures):'}
                                 </span>
                                 <ul className="list-disc pl-4 space-y-1 text-slate-700 font-medium text-xs">
                                   {parsedChartData.significant_data_points.map((pt: string, idx: number) => (
@@ -964,35 +1180,47 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
               </div>
             )}
           </div>
+        </div>
 
-          {/* Card Bàn Soạn Thảo (Writing Canvas) */}
-          <div className="card-neo p-5 bg-white relative">
-            <div className="flex items-center justify-between mb-3 border-b-2 border-retro-border pb-2.5">
-              <span className="text-xs font-black uppercase tracking-wider text-zinc-600">
-                ✍️ Không Gian Viết Bài (Essay Editor)
-              </span>
+        {/* RIGHT COLUMN: Writing Canvas (TipTap Editor) */}
+        <div className="h-full flex flex-col card-neo p-4 bg-white overflow-hidden shadow-neo-sm">
+          {/* Editor Header: Title & Word Count */}
+          <div className="flex items-center justify-between mb-2.5 border-b-2 border-retro-border pb-2.5 shrink-0">
+            <span className="text-xs font-black uppercase tracking-wider text-zinc-700 flex items-center gap-1.5">
+              <span>✍️ Không Gian Viết Bài (Essay Editor)</span>
+            </span>
 
-              {/* Word counter with live progress */}
-              <div className="flex items-center gap-2">
-                <div className="text-xs font-bold">
-                  Số từ: <span className={wordCount >= targetWords ? 'text-emerald-600 font-black' : 'text-zinc-800'}>{wordCount}</span> / {targetWords}
-                </div>
-                <div className="w-20 h-2 bg-zinc-200 rounded-full overflow-hidden border border-retro-border">
-                  <div
-                    className={`h-full transition-all duration-300 ${wordCount >= targetWords ? 'bg-emerald-500' : 'bg-retro-amber'}`}
-                    style={{ width: `${Math.min(100, (wordCount / targetWords) * 100)}%` }}
-                  />
-                </div>
+            {/* Word counter with live progress */}
+            <div className="flex items-center gap-2">
+              <div className="text-xs font-bold">
+                Số từ: <span className={wordCount >= targetWords ? 'text-emerald-600 font-black' : 'text-zinc-800'}>{wordCount}</span> / {targetWords}
+              </div>
+              <div className="w-20 h-2 bg-zinc-200 rounded-full overflow-hidden border border-retro-border">
+                <div
+                  className={`h-full transition-all duration-300 ${wordCount >= targetWords ? 'bg-emerald-500' : 'bg-retro-amber'}`}
+                  style={{ width: `${Math.min(100, (wordCount / targetWords) * 100)}%` }}
+                />
               </div>
             </div>
+          </div>
 
-            {/* Instruction helper */}
-            <div className="text-[11px] text-zinc-500 mb-2 italic bg-amber-50/60 p-2 rounded-xl border border-amber-200 flex items-center gap-1.5">
+          {/* Quick Helper Banner */}
+          <div className="text-[11px] text-zinc-600 mb-2 italic bg-amber-50/80 p-2 rounded-xl border border-amber-200 flex items-center justify-between gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 truncate">
               <span>💡</span>
-              <span>Bôi đen câu bất kỳ bằng chuột để: Sửa lỗi (Ngữ pháp + Collocation sai), Nâng cấp câu Band {aimBand.toFixed(1)}, hoặc Lưu Sổ Tay.</span>
+              <span className="truncate">Bôi đen câu bất kỳ để: Sửa lỗi, Nâng cấp câu Band {aimBand.toFixed(1)}, hoặc Lưu Sổ Tay.</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsChatOpen(true)}
+              className="text-amber-800 hover:text-amber-950 font-black underline shrink-0 text-[11px]"
+            >
+              Hỏi Gia Sư AI →
+            </button>
+          </div>
 
-            {/* TipTap Rich Text Editor with Bubble Menu */}
+          {/* TipTap Rich Text Editor with Bubble Menu (Independently scrollable) */}
+          <div className="flex-1 overflow-y-auto relative pr-1">
             <TipTapEditor
               content={content}
               onChange={(newText, newCount) => {
@@ -1008,49 +1236,70 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
                 setNotebookModalOpen(true);
               }}
             />
+          </div>
 
-            {/* Bottom action toolbar */}
-            <div className="mt-4 pt-3 border-t-2 border-retro-border flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-zinc-500 font-medium">
-                {wordCount < targetWords ? (
-                  <span className="text-amber-700 font-bold">
-                    ⚠️ Còn thiếu {targetWords - wordCount} từ để đạt mức tiêu chuẩn {targetWords} từ.
-                  </span>
-                ) : (
-                  <span className="text-emerald-700 font-black flex items-center gap-1">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    Đã đạt độ dài tiêu chuẩn IELTS ({wordCount} từ)!
-                  </span>
-                )}
-              </div>
-
-              {/* Submit for Examiner Evaluation Button */}
-              <button
-                disabled={isEvaluating}
-                onClick={handleSubmitEvaluation}
-                className="btn-neo-primary px-6 py-2.5 text-xs flex items-center gap-2 rounded-2xl bg-[#285737] hover:bg-[#1E4329] uppercase tracking-wider font-black shadow-[3px_3px_0px_#0F172A] disabled:opacity-50 text-white"
-              >
-                {isEvaluating ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-white" />
-                    <span>Examiner Đang Chấm...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Nộp Bài & Đánh Giá</span>
-                    <ArrowRight className="w-4 h-4 stroke-[3]" />
-                  </>
-                )}
-              </button>
+          {/* Bottom Action Toolbar */}
+          <div className="mt-3 pt-2.5 border-t-2 border-retro-border flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="text-xs text-zinc-500 font-medium">
+              {wordCount < targetWords ? (
+                <span className="text-amber-700 font-bold">
+                  ⚠️ Còn thiếu {targetWords - wordCount} từ để đạt mức tiêu chuẩn {targetWords} từ.
+                </span>
+              ) : (
+                <span className="text-emerald-700 font-black flex items-center gap-1">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  Đã đạt độ dài tiêu chuẩn IELTS ({wordCount} từ)!
+                </span>
+              )}
             </div>
+
+            {/* Submit for Examiner Evaluation Button */}
+            <button
+              disabled={isEvaluating}
+              onClick={handleSubmitEvaluation}
+              className="btn-neo-primary px-6 py-2.5 text-xs flex items-center gap-2 rounded-2xl bg-[#285737] hover:bg-[#1E4329] uppercase tracking-wider font-black shadow-[3px_3px_0px_#0F172A] disabled:opacity-50 text-white"
+            >
+              {isEvaluating ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  <span>Examiner Đang Chấm...</span>
+                </>
+              ) : (
+                <>
+                  <span>Nộp Bài & Đánh Giá</span>
+                  <ArrowRight className="w-4 h-4 stroke-[3]" />
+                </>
+              )}
+            </button>
           </div>
         </div>
+      </div>
 
-        {/* RIGHT COLUMN: AI Tutor Companion (Cols 5) */}
-        <div className="lg:col-span-5 sticky top-4">
-          <div className="card-neo bg-white flex flex-col h-[calc(100vh-100px)] overflow-hidden">
-            {/* Tutor Header - Bright Amber-Orange Signature */}
-            <div className="p-3.5 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 border-b-2 border-retro-border flex items-center justify-between text-slate-950 shadow-sm">
+      {/* SLIDE-OVER AI TUTOR DRAWER - PORTALED TO DOCUMENT.BODY TO TRULY COVER ENTIRE VIEWPORT & BANNER */}
+      {typeof document !== 'undefined' && createPortal(
+        <>
+          {/* Backdrop (Darkens entire screen including the Navbar banner) */}
+          {isChatOpen && (
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[9998] transition-opacity animate-fade-in"
+              onClick={() => setIsChatOpen(false)}
+            />
+          )}
+
+          {/* Drawer Container */}
+          <div
+            className={`fixed inset-y-0 right-0 z-[9999] bg-white border-l-4 border-retro-border shadow-[-10px_0px_30px_rgba(0,0,0,0.3)] flex flex-col transition-all duration-300 ease-in-out ${
+              isChatOpen ? 'translate-x-0' : 'translate-x-full'
+            } ${
+              chatWidthMode === 'full'
+                ? 'w-full'
+                : chatWidthMode === 'wide'
+                ? 'w-full sm:w-[780px]'
+                : 'w-full sm:w-[500px]'
+            }`}
+          >
+            {/* Tutor Header */}
+            <div className="p-3.5 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 border-b-2 border-retro-border flex items-center justify-between text-slate-950 shadow-sm shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-slate-900 border-2 border-slate-900 shadow-neo-sm flex items-center justify-center text-amber-300">
                   <Sparkles className="w-4 h-4 text-amber-300" />
@@ -1065,19 +1314,52 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 text-[11px] font-black bg-white/95 text-slate-950 px-2.5 py-1 rounded-xl border-2 border-retro-border shadow-neo-sm">
-                <span className={`w-2 h-2 rounded-full ${isStreaming ? 'bg-amber-600 animate-ping' : 'bg-emerald-600 animate-pulse'}`} />
-                <span>{isStreaming ? 'Đang nghĩ...' : 'Sẵn sàng'}</span>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-black bg-white/95 text-slate-950 px-2 py-1 rounded-xl border-2 border-retro-border shadow-neo-sm">
+                  <span className={`w-2 h-2 rounded-full ${isStreaming ? 'bg-amber-600 animate-ping' : 'bg-emerald-600 animate-pulse'}`} />
+                  <span>{isStreaming ? 'Đang nghĩ...' : 'Sẵn sàng'}</span>
+                </div>
+
+                {/* Width / Fullscreen Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatWidthMode((prev) => (prev === 'normal' ? 'wide' : prev === 'wide' ? 'full' : 'normal'));
+                  }}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-amber-100 border-2 border-retro-border flex items-center justify-center shadow-neo-sm active:translate-y-0.5 transition-all text-slate-700"
+                  title={
+                    chatWidthMode === 'normal'
+                      ? 'Mở rộng khung chat (Rộng 780px)'
+                      : chatWidthMode === 'wide'
+                      ? 'Chế độ toàn màn hình chat (Full screen)'
+                      : 'Thu nhỏ khung chat về chuẩn (500px)'
+                  }
+                >
+                  {chatWidthMode === 'full' ? (
+                    <Minimize2 className="w-4 h-4 text-slate-900" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4 text-slate-900" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsChatOpen(false)}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-rose-50 hover:text-rose-600 border-2 border-retro-border flex items-center justify-center shadow-neo-sm active:translate-y-0.5 transition-all text-slate-700"
+                  title="Đóng bảng chat gia sư"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
             {/* Quick Suggestion Pills */}
-            <div className="p-2.5 bg-amber-100/60 border-b-2 border-retro-border flex items-center gap-1.5 overflow-x-auto text-[11px] font-extrabold no-scrollbar">
+            <div className="p-2.5 bg-amber-100/60 border-b-2 border-retro-border flex items-center gap-1.5 overflow-x-auto text-[11px] font-extrabold no-scrollbar shrink-0">
               <button
-                onClick={() => handleSendMessage('Tôi đang bị bí ý tưởng ở phần Body, hãy gợi ý cho tôi 2 hướng triển khai ý chặt chẽ theo đề này.')}
+                onClick={() => handleSendMessage('Tôi đang bị bí ý tưởng ở phần Body cho đề bài này. Hãy gợi ý cho tôi 2 hướng triển khai ý chặt chẽ theo chuỗi lập luận nhân quả (Topic Sentence + Causal Chain A ➔ B ➔ C + Collocations C1/C2 + Ví dụ thực tế) bám sát đúng câu hỏi của đề.')}
                 className="whitespace-nowrap px-3 py-1 rounded-xl bg-white border-2 border-retro-border shadow-neo-sm hover:bg-amber-200 text-slate-950 active:translate-y-0.5 transition-all font-black"
               >
-                💡 Bí ý tưởng Body
+                💡 Bí ý tưởng Body (Chuỗi Logic)
               </button>
               <button
                 onClick={() => handleSendMessage('Cho tôi 3-4 collocations và cấu trúc câu đắt giá dùng cho chủ đề này.')}
@@ -1095,7 +1377,7 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
 
             {/* Proactive Personalization Banner from Error Memory */}
             {frequentErrors.length > 0 && (
-              <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-amber-100 border-2 border-retro-border text-[11px] text-amber-950 flex items-start gap-2 shadow-neo-sm">
+              <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-amber-100 border-2 border-retro-border text-[11px] text-amber-950 flex items-start gap-2 shadow-neo-sm shrink-0">
                 <span className="text-sm leading-none mt-0.5">📌</span>
                 <div>
                   <span className="font-extrabold text-amber-950">Gia sư nhắc nhở:</span> Ở các bài trước, bạn hay mắc lỗi{' '}
@@ -1162,7 +1444,7 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
             </div>
 
             {/* Bottom Chat Input with Microphone (Web Speech API) */}
-            <div className="p-3 bg-white border-t-2 border-retro-border">
+            <div className="p-3 bg-white border-t-2 border-retro-border shrink-0">
               {isRecording && (
                 <div className="mb-2 flex items-center justify-between px-3 py-1.5 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-700 font-bold">
                   <div className="flex items-center gap-2">
@@ -1213,7 +1495,7 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
                   className="flex-1 px-3.5 py-2.5 text-xs rounded-xl border-2 border-retro-border bg-[#FBF9F5] outline-none focus:border-amber-500 font-medium"
                 />
 
-                {/* Send button - Vibrant Amber-Orange */}
+                {/* Send button */}
                 <button
                   type="button"
                   disabled={!inputMessage.trim() || isStreaming}
@@ -1225,12 +1507,87 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
               </div>
             </div>
           </div>
-        </div>
-      </div>
+        </>,
+        document.body
+      )}
 
-      {/* Evaluating Loading Overlay */}
-      {isEvaluating && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      {/* FULL-SCREEN IMAGE ZOOM MODAL (LIGHTBOX) - PORTALED WITH ZOOM CONTROLS */}
+      {typeof document !== 'undefined' && isImageZoomed && essay.prompt.imageUrl && createPortal(
+        <div
+          className="fixed inset-0 bg-black/90 backdrop-blur-md z-[9999] flex flex-col items-center justify-center p-3 sm:p-5 animate-fade-in"
+          onClick={() => { setIsImageZoomed(false); setLightboxZoom(1); }}
+        >
+          <div
+            className="relative max-w-6xl w-full max-h-[95vh] bg-white rounded-2xl border-4 border-retro-border shadow-neo p-4 flex flex-col animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b-2 border-retro-border mb-3 shrink-0">
+              <div className="flex items-center gap-2">
+                <span className="font-black text-sm text-slate-900">🔍 Soi Chi Tiết Biểu Đồ / Bản Đồ Task 1</span>
+                <span className="text-xs text-slate-500 font-medium hidden sm:inline">({essay.prompt.title})</span>
+              </div>
+
+              {/* Lightbox Zoom Controls Bar */}
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-300">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                    className="px-2 py-1 rounded-lg bg-white hover:bg-slate-200 text-xs font-black border border-slate-300 shadow-xs flex items-center gap-1 active:translate-y-0.5 transition-all"
+                    title="Thu nhỏ ảnh"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Thu nhỏ</span>
+                  </button>
+                  <span className="text-xs font-mono font-bold px-2 text-slate-800 min-w-[50px] text-center">
+                    {Math.round(lightboxZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                    className="px-2 py-1 rounded-lg bg-white hover:bg-slate-200 text-xs font-black border border-slate-300 shadow-xs flex items-center gap-1 active:translate-y-0.5 transition-all"
+                    title="Phóng to ảnh"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Phóng to</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxZoom(1)}
+                    className="px-2 py-1 rounded-lg bg-white hover:bg-slate-200 text-xs font-black border border-slate-300 shadow-xs flex items-center gap-1 text-slate-700 active:translate-y-0.5 transition-all"
+                    title="Đặt lại về kích thước 100%"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>100%</span>
+                  </button>
+                </div>
+
+                <button
+                  onClick={() => { setIsImageZoomed(false); setLightboxZoom(1); }}
+                  className="p-1.5 rounded-xl border-2 border-retro-border hover:bg-rose-50 hover:text-rose-600 shadow-neo-sm transition-all"
+                  title="Đóng xem ảnh phóng to"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto flex items-center justify-center p-3 bg-slate-100 rounded-xl border-2 border-slate-200 min-h-0">
+              <img
+                src={essay.prompt.imageUrl}
+                alt="Zoomed Task 1 Diagram"
+                style={{ transform: `scale(${lightboxZoom})`, transformOrigin: 'center' }}
+                className="max-h-[76vh] w-auto max-w-full object-contain rounded-lg shadow-sm transition-transform duration-150"
+              />
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Evaluating Loading Overlay - Portaled */}
+      {typeof document !== 'undefined' && isEvaluating && createPortal(
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-ivory card-neo max-w-sm w-full p-6 text-center space-y-4 animate-pop-in">
             <div className="w-16 h-16 rounded-2xl bg-retro-amber border-2 border-retro-border shadow-neo flex items-center justify-center text-3xl mx-auto animate-bounce">
               🤖
@@ -1248,7 +1605,8 @@ export const WritingWorkspace: React.FC<WritingWorkspaceProps> = ({
               <span>Vui lòng đợi giây lát...</span>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Save to Notebook Modal */}

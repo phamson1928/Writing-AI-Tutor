@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { TopicPrompt } from '../types';
-import { Plus, Image as ImageIcon, ArrowRight, BookOpen, Sparkles, Loader2, Play, CheckCircle2, SlidersHorizontal, BookCheck, Zap, Trash2 } from 'lucide-react';
+import { Plus, Image as ImageIcon, ArrowRight, BookOpen, Sparkles, Loader2, Play, CheckCircle2, SlidersHorizontal, BookCheck, Zap, Trash2, Eye } from 'lucide-react';
 
 interface PromptBankProps {
   prompts: TopicPrompt[];
   loading: boolean;
   onSelectPrompt: (promptId: string, aimBand: number) => void;
+  onOpenEvaluation?: (essay: any, evaluation: any) => void;
   onRefresh: () => void;
   onOpenFlashcards: (topicTitle?: string) => void;
 }
@@ -14,6 +15,7 @@ export const PromptBank: React.FC<PromptBankProps> = ({
   prompts,
   loading,
   onSelectPrompt,
+  onOpenEvaluation,
   onRefresh,
   onOpenFlashcards,
 }) => {
@@ -25,6 +27,7 @@ export const PromptBank: React.FC<PromptBankProps> = ({
 
   // New prompt form state
   const [taskType, setTaskType] = useState<'TASK_1' | 'TASK_2'>('TASK_2');
+  const [taskSubtype, setTaskSubtype] = useState<string>('T2_OPINION');
   const [title, setTitle] = useState('');
   const [questionText, setQuestionText] = useState('');
   const [category, setCategory] = useState('Education');
@@ -47,6 +50,7 @@ export const PromptBank: React.FC<PromptBankProps> = ({
     try {
       const formData = new FormData();
       formData.append('taskType', taskType);
+      formData.append('taskSubtype', taskSubtype);
       formData.append('title', title);
       formData.append('questionText', questionText);
       formData.append('category', category);
@@ -82,12 +86,17 @@ export const PromptBank: React.FC<PromptBankProps> = ({
     }
   };
 
+  const [localDeletedIds, setLocalDeletedIds] = useState<string[]>([]);
+
   const handleDeletePrompt = async (e: React.MouseEvent, promptId: string, promptTitle: string) => {
     e.stopPropagation();
     const confirmed = window.confirm(
       `Bạn có chắc chắn muốn xóa đề thi:\n"${promptTitle}"?\n\nLưu ý: Mọi bài viết và dữ liệu chấm điểm của đề thi này cũng sẽ bị xóa vĩnh viễn.`
     );
     if (!confirmed) return;
+
+    // Optimistically remove from view immediately
+    setLocalDeletedIds((prev) => [...prev, promptId]);
 
     try {
       const res = await fetch(`/api/prompts/${promptId}`, {
@@ -98,19 +107,89 @@ export const PromptBank: React.FC<PromptBankProps> = ({
         setTimeout(() => setSuccessMessage(null), 6000);
         onRefresh();
       } else {
+        // Rollback on failure
+        setLocalDeletedIds((prev) => prev.filter((id) => id !== promptId));
         const err = await res.json().catch(() => null);
         alert(`Không thể xóa đề thi: ${err?.message || 'Lỗi server'}`);
       }
     } catch (err) {
+      setLocalDeletedIds((prev) => prev.filter((id) => id !== promptId));
       console.error('Delete prompt failed:', err);
       alert('Lỗi kết nối khi xóa đề thi.');
     }
   };
 
-  const filteredPrompts = prompts.filter((p) => {
-    if (filterType === 'ALL') return true;
-    return p.taskType === filterType;
-  });
+  const handleViewEvaluation = async (prompt: TopicPrompt, essay: any) => {
+    try {
+      const res = await fetch(`/api/examiner/${essay.id}`);
+      if (res.ok) {
+        const evalData = await res.json();
+        if (onOpenEvaluation) {
+          onOpenEvaluation({ ...essay, prompt }, evalData);
+        }
+      } else {
+        if (onOpenEvaluation) {
+          onOpenEvaluation({ ...essay, prompt }, essay.evaluation || { overallBand: 6.0 });
+        }
+      }
+    } catch (err) {
+      console.error('Failed to view evaluation:', err);
+      if (onOpenEvaluation) {
+        onOpenEvaluation({ ...essay, prompt }, essay.evaluation || { overallBand: 6.0 });
+      }
+    }
+  };
+
+  const filteredPrompts = prompts
+    .filter((p) => !localDeletedIds.includes(p.id))
+    .filter((p) => {
+      if (filterType === 'ALL') return true;
+      return p.taskType === filterType;
+    })
+    .sort((a, b) => {
+      // Prioritize prompts with recently updated essays (most recently worked on first)
+      const getLatestTime = (prompt: TopicPrompt) => {
+        if (!prompt.essays || prompt.essays.length === 0) {
+          return new Date(prompt.createdAt).getTime();
+        }
+        const essayTimes = prompt.essays.map((e) =>
+          new Date(e.updatedAt || prompt.createdAt).getTime()
+        );
+        return Math.max(...essayTimes, new Date(prompt.createdAt).getTime());
+      };
+
+      const aLatest = getLatestTime(a);
+      const bLatest = getLatestTime(b);
+      if (aLatest !== bLatest) return bLatest - aLatest;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+
+  const renderPromptStatus = (prompt: TopicPrompt) => {
+    // 1. Search for any reviewed essay for this prompt
+    const reviewedEssay = prompt.essays?.find((e) => e.status === 'REVIEWED');
+    if (reviewedEssay) {
+      const band = reviewedEssay.evaluation?.overallBand;
+      return (
+        <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-400 font-black text-[11px] shadow-xs shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+          <span>✓ Đã chấm{band !== undefined ? ` · Band ${band.toFixed(1)}` : ''}</span>
+        </span>
+      );
+    }
+
+    // 2. Search for any active draft
+    const activeDraft = prompt.essays?.find((e) => e.status === 'DRAFT' && e.wordCount > 5);
+    if (activeDraft) {
+      return (
+        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px] shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+          <span>Viết dở ({activeDraft.wordCount} từ)</span>
+        </span>
+      );
+    }
+
+    return <span className="text-xs text-slate-400 font-medium hidden sm:inline shrink-0">Chưa làm</span>;
+  };
 
   // Category pill tag colors matching "The IELTS Dictionary" pastel aesthetic
   const getCategoryColor = (cat: string) => {
@@ -172,7 +251,7 @@ export const PromptBank: React.FC<PromptBankProps> = ({
             </span>
           </div>
           <p className="text-slate-600 text-xs sm:text-sm">
-            Hệ thống đề thi Cambridge chuẩn hóa, cá nhân hóa theo Aim Band với AI Tutor đồng hành sửa bài trực tiếp.
+            Danh sách đề bạn đã thêm. Chọn một đề để bắt đầu viết, AI Tutor đồng hành sửa bài trực tiếp.
           </p>
         </div>
 
@@ -261,297 +340,109 @@ export const PromptBank: React.FC<PromptBankProps> = ({
           </button>
         </div>
       ) : (
-        /* Cambridge Style Dual Cards Layout */
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-          {/* Card 1: CAM 10 - TEST 1 */}
-          <div className="relative bg-white rounded-[2rem] border-2 border-retro-border p-6 shadow-neo-lg transition-transform hover:-translate-y-1">
-            {/* Top CAM 10 Badge Tab */}
-            <div className="absolute -top-3.5 right-8 bg-amber-400 border-2 border-retro-border font-pixel font-bold text-xs text-slate-950 px-4 py-1 rounded-xl shadow-neo-sm">
-              CAM 10
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {filteredPrompts.map((prompt) => {
+            const isTask1 = prompt.taskType === 'TASK_1';
+            const reviewedEssay = prompt.essays?.find((e) => e.status === 'REVIEWED');
 
-            {/* Test Header */}
-            <div className="flex items-center gap-4 mb-5">
-              {/* Modern Academic Book Icon Card */}
-              <div className="w-16 h-20 rounded-2xl bg-gradient-to-br from-[#0F172A] via-[#285737] to-[#312E81] border-2 border-retro-border shadow-neo-sm p-2 flex flex-col items-center justify-between text-center select-none text-white">
-                <BookOpen className="w-4 h-4 text-amber-300" />
-                <span className="text-[9px] font-pixel font-bold text-slate-200 leading-tight">
-                  IELTS<br />OFFICIAL
-                </span>
-                <div className="w-full bg-amber-400 border border-black rounded text-[10px] font-black text-slate-950">
-                  VOL 10
-                </div>
-              </div>
-
-              {/* Title & Badges */}
-              <div className="flex-1">
-                <div className="flex items-center gap-2 mb-1.5">
-                  <h2 className="text-xl font-black text-slate-900 tracking-tight">CAMBRIDGE 10 · TEST 1</h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-3 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800 border-2 border-retro-border">
-                    ★ MỤC TIÊU: BAND {selectedAimBand.toFixed(1)}
-                  </span>
-                  <span className="px-3 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border-2 border-retro-border">
-                    CHẾ ĐỘ THI THẬT
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Passages List Inside Test Card */}
-            <div className="space-y-3 mb-5">
-              {filteredPrompts.slice(0, 3).map((prompt, idx) => {
-                const badgeColor = idx === 0 ? 'bg-[#EF4444]' : idx === 1 ? 'bg-[#3B82F6]' : 'bg-[#10B981]';
-                const isTask1 = prompt.taskType === 'TASK_1';
-
-                return (
-                  <div
-                    key={prompt.id}
-                    onClick={() => onSelectPrompt(prompt.id, selectedAimBand)}
-                    className="group bg-slate-50 hover:bg-white rounded-2xl border-2 border-retro-border p-3.5 flex items-center justify-between gap-3 shadow-sm hover:border-[#285737] hover:shadow-neo-sm transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      {/* Number Square Badge */}
-                      <div className={`w-8 h-8 rounded-xl ${badgeColor} border-2 border-retro-border text-white font-black text-sm flex items-center justify-center shrink-0`}>
-                        {idx + 1}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="font-extrabold text-sm text-slate-900 group-hover:text-[#285737] transition-colors line-clamp-1">
-                            {prompt.title}
-                          </h4>
-                          <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${getCategoryColor(prompt.category)}`}>
-                            {prompt.category}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
-                          {isTask1 ? 'Task 1 · Phân tích biểu đồ & xu hướng (150+ từ)' : 'Task 2 · Nghị luận xã hội & dẫn chứng (250+ từ)'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => handleDeletePrompt(e, prompt.id, prompt.title)}
-                        className="w-7 h-7 rounded-full border border-slate-200 bg-white text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-300 transition-colors flex items-center justify-center shrink-0 z-10"
-                        title="Xóa đề thi này"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="text-xs text-slate-400 font-medium hidden sm:inline">Chưa làm</span>
-                      <div className="w-7 h-7 rounded-full border-2 border-retro-border bg-white flex items-center justify-center group-hover:bg-[#285737] group-hover:text-white transition-colors">
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Flashcard Vocabulary Hint link with working click */}
-            <div className="mb-4">
-              <button
-                type="button"
-                onClick={() => onOpenFlashcards('CAM 10 - TEST 1')}
-                className="text-xs font-bold text-slate-700 flex items-center gap-1.5 hover:text-[#285737] hover:underline transition-colors text-left"
-              >
-                <span>📖</span>
-                <span>Học từ vựng cả đề trước (flashcard SRS) →</span>
-              </button>
-            </div>
-
-            {/* Bottom Dual Buttons */}
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <button
-                onClick={() => onSelectPrompt(filteredPrompts[0]?.id || prompts[0]?.id, selectedAimBand)}
-                className="btn-neo-secondary py-3 text-sm font-black uppercase tracking-wider rounded-2xl flex items-center justify-center gap-1.5"
-              >
-                <span>LUYỆN TẬP</span>
-              </button>
-
-              <button
-                onClick={() => onSelectPrompt(filteredPrompts[0]?.id || prompts[0]?.id, selectedAimBand)}
-                className="btn-neo-primary py-3 text-sm font-black uppercase tracking-wider rounded-2xl flex items-center justify-center gap-2 bg-[#285737]"
-              >
-                <span>ĐI THI</span>
-                <Play className="w-3.5 h-3.5 fill-white stroke-none" />
-              </button>
-            </div>
-          </div>
-
-          {/* Card 2: CAM 10 - TEST 2 */}
-          <div className="relative bg-white rounded-[2rem] border-2 border-retro-border p-6 shadow-neo-lg transition-transform hover:-translate-y-1">
-            {/* Top CAM 10 Badge Tab */}
-            <div className="absolute -top-3.5 right-8 bg-amber-400 border-2 border-retro-border font-pixel font-bold text-xs text-slate-950 px-4 py-1 rounded-xl shadow-neo-sm">
-              CAM 10
-            </div>
-
-            {/* Test Header */}
-            <div className="flex items-center gap-4 mb-5">
-              {/* Modern Academic Book Icon Card */}
-              <div className="w-16 h-20 rounded-2xl bg-gradient-to-br from-[#0F172A] via-[#285737] to-[#312E81] border-2 border-retro-border shadow-neo-sm p-2 flex flex-col items-center justify-between text-center select-none text-white">
-                <BookOpen className="w-4 h-4 text-amber-300" />
-                <span className="text-[9px] font-pixel font-bold text-slate-200 leading-tight">
-                  IELTS<br />OFFICIAL
-                </span>
-                <div className="w-full bg-amber-400 border border-black rounded text-[10px] font-black text-slate-950">
-                  VOL 10
-                </div>
-              </div>
-
-              {/* Title & Badges */}
-              <div className="flex-1">
-                <div className="flex items-center gap-2 mb-1.5">
-                  <h2 className="text-xl font-black text-slate-900 tracking-tight">CAMBRIDGE 10 · TEST 2</h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-3 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800 border-2 border-retro-border">
-                    ★ MỤC TIÊU: BAND {selectedAimBand.toFixed(1)}
-                  </span>
-                  <span className="px-3 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border-2 border-retro-border">
-                    CHẾ ĐỘ THI THẬT
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Passages List Inside Test Card */}
-            <div className="space-y-3 mb-5">
-              {(filteredPrompts.length > 3 ? filteredPrompts.slice(3, 6) : filteredPrompts.slice(0, 3)).map((prompt, idx) => {
-                const badgeColor = idx === 0 ? 'bg-[#EF4444]' : idx === 1 ? 'bg-[#3B82F6]' : 'bg-[#10B981]';
-                const isTask1 = prompt.taskType === 'TASK_1';
-
-                return (
-                  <div
-                    key={`t2-${prompt.id}`}
-                    onClick={() => onSelectPrompt(prompt.id, selectedAimBand)}
-                    className="group bg-slate-50 hover:bg-white rounded-2xl border-2 border-retro-border p-3.5 flex items-center justify-between gap-3 shadow-sm hover:border-[#285737] hover:shadow-neo-sm transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      {/* Number Square Badge */}
-                      <div className={`w-8 h-8 rounded-xl ${badgeColor} border-2 border-retro-border text-white font-black text-sm flex items-center justify-center shrink-0`}>
-                        {idx + 1}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="font-extrabold text-sm text-slate-900 group-hover:text-[#285737] transition-colors line-clamp-1">
-                            {prompt.title}
-                          </h4>
-                          <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${getCategoryColor(prompt.category)}`}>
-                            {prompt.category}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
-                          {isTask1 ? 'Task 1 · Phân tích biểu đồ & xu hướng (150+ từ)' : 'Task 2 · Nghị luận xã hội & dẫn chứng (250+ từ)'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => handleDeletePrompt(e, prompt.id, prompt.title)}
-                        className="w-7 h-7 rounded-full border border-slate-200 bg-white text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-300 transition-colors flex items-center justify-center shrink-0 z-10"
-                        title="Xóa đề thi này"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="text-xs text-slate-400 font-medium hidden sm:inline">Chưa làm</span>
-                      <div className="w-7 h-7 rounded-full border-2 border-retro-border bg-white flex items-center justify-center group-hover:bg-[#285737] group-hover:text-white transition-colors">
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Flashcard Vocabulary Hint link with working click */}
-            <div className="mb-4">
-              <button
-                type="button"
-                onClick={() => onOpenFlashcards('CAM 10 - TEST 2')}
-                className="text-xs font-bold text-slate-700 flex items-center gap-1.5 hover:text-[#285737] hover:underline transition-colors text-left"
-              >
-                <span>📖</span>
-                <span>Học từ vựng cả đề trước (flashcard SRS) →</span>
-              </button>
-            </div>
-
-            {/* Bottom Dual Buttons */}
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <button
-                onClick={() => onSelectPrompt(filteredPrompts[1]?.id || prompts[0]?.id, selectedAimBand)}
-                className="btn-neo-secondary py-3 text-sm font-black uppercase tracking-wider rounded-2xl flex items-center justify-center gap-1.5"
-              >
-                <span>LUYỆN TẬP</span>
-              </button>
-
-              <button
-                onClick={() => onSelectPrompt(filteredPrompts[1]?.id || prompts[0]?.id, selectedAimBand)}
-                className="btn-neo-primary py-3 text-sm font-black uppercase tracking-wider rounded-2xl flex items-center justify-center gap-2 bg-[#285737]"
-              >
-                <span>ĐI THI</span>
-                <Play className="w-3.5 h-3.5 fill-white stroke-none" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Additional & Custom Prompts Grid if > 6 prompts */}
-      {filteredPrompts.length > 6 && (
-        <div className="mt-8 bg-white card-neo p-6 space-y-4">
-          <div className="flex items-center justify-between border-b-2 border-retro-border pb-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xl">📚</span>
-              <h3 className="font-black text-lg text-zinc-900">
-                Các Đề Thi Khác & Đề Tự Tạo ({filteredPrompts.length - 6} đề)
-              </h3>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredPrompts.slice(6).map((prompt) => (
+            return (
               <div
                 key={prompt.id}
-                onClick={() => onSelectPrompt(prompt.id, selectedAimBand)}
-                className="card-neo-sm p-4 bg-ivory hover:-translate-y-1 transition-all cursor-pointer flex flex-col justify-between"
+                onClick={() => {
+                  if (reviewedEssay && onOpenEvaluation) {
+                    handleViewEvaluation(prompt, reviewedEssay);
+                  } else {
+                    onSelectPrompt(prompt.id, selectedAimBand);
+                  }
+                }}
+                className={`group bg-white rounded-3xl border-2 p-5 shadow-neo hover:-translate-y-1 transition-all cursor-pointer flex flex-col justify-between gap-4 ${
+                  reviewedEssay
+                    ? 'border-emerald-400 hover:border-emerald-600 bg-gradient-to-b from-white to-emerald-50/20'
+                    : 'border-retro-border hover:border-[#285737]'
+                }`}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-1.5">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="bg-[#285737] text-white text-[10px] font-pixel font-bold px-2 py-0.5 rounded-lg border border-retro-border">
-                        {prompt.taskType}
+                        {isTask1 ? 'TASK 1' : 'TASK 2'}
                       </span>
-                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${getCategoryColor(prompt.category)}`}>
-                        {prompt.category}
-                      </span>
+                      {reviewedEssay && (
+                        <span className="bg-emerald-600 text-white text-[10px] font-black px-2 py-0.5 rounded-lg border border-retro-border shadow-xs">
+                          ✓ ĐÃ LÀM
+                        </span>
+                      )}
+                      {prompt.taskSubtype && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-retro-border bg-amber-100 text-amber-900">
+                          {prompt.taskSubtype.replace('TASK1_', '').replace('T2_', '').replace(/_/g, ' ')}
+                        </span>
+                      )}
+                      {prompt.category && (
+                        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${getCategoryColor(prompt.category)}`}>
+                          {prompt.category}
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"
                       onClick={(e) => handleDeletePrompt(e, prompt.id, prompt.title)}
-                      className="w-6 h-6 rounded-md border border-slate-200 bg-white text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-300 transition-colors flex items-center justify-center shrink-0"
+                      className="w-7 h-7 rounded-full border border-slate-200 bg-white text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-300 transition-colors flex items-center justify-center shrink-0"
                       title="Xóa đề thi này"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <h4 className="font-extrabold text-sm text-zinc-900 line-clamp-2 mb-1">
+
+                  {isTask1 && prompt.imageUrl && (
+                    <img
+                      src={prompt.imageUrl}
+                      alt="Biểu đồ đề bài"
+                      className="w-full h-32 object-contain bg-slate-50 rounded-xl border border-slate-200"
+                    />
+                  )}
+
+                  <h4 className="font-extrabold text-sm text-slate-900 group-hover:text-[#285737] transition-colors line-clamp-2">
                     {prompt.title}
                   </h4>
-                  <p className="text-xs text-zinc-600 line-clamp-3">
-                    {prompt.questionText}
-                  </p>
+                  <p className="text-xs text-slate-600 line-clamp-3 leading-relaxed">{prompt.questionText}</p>
                 </div>
-                <div className="mt-4 pt-2 border-t border-zinc-200 flex items-center justify-between text-xs font-bold text-[#285737]">
-                  <span>Luyện viết đề này ➔</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2">
+                  {renderPromptStatus(prompt)}
+                  {reviewedEssay ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleViewEvaluation(prompt, reviewedEssay);
+                        }}
+                        className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center gap-1 shadow-neo-sm transition-all"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Xem Điểm</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectPrompt(prompt.id, selectedAimBand);
+                        }}
+                        className="text-xs font-bold text-slate-500 hover:text-slate-900 underline decoration-slate-300"
+                        title="Viết lại bài mới cho đề này"
+                      >
+                        Viết lại
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-xs font-black text-[#285737] flex items-center gap-1">
+                      Làm bài <ArrowRight className="w-3.5 h-3.5" />
+                    </span>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
+            );
+          })}
         </div>
       )}
 
@@ -581,7 +472,7 @@ export const PromptBank: React.FC<PromptBankProps> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setTaskType('TASK_2')}
+                    onClick={() => { setTaskType('TASK_2'); setTaskSubtype('T2_OPINION'); }}
                     className={`p-2.5 rounded-xl border-2 border-retro-border text-xs font-bold text-center transition-all ${
                       taskType === 'TASK_2'
                         ? 'bg-[#285737] text-white shadow-neo-sm'
@@ -592,7 +483,7 @@ export const PromptBank: React.FC<PromptBankProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTaskType('TASK_1')}
+                    onClick={() => { setTaskType('TASK_1'); setTaskSubtype('TASK1_DATA'); }}
                     className={`p-2.5 rounded-xl border-2 border-retro-border text-xs font-bold text-center transition-all ${
                       taskType === 'TASK_1'
                         ? 'bg-[#285737] text-white shadow-neo-sm'
@@ -602,6 +493,37 @@ export const PromptBank: React.FC<PromptBankProps> = ({
                     Task 1 · Biểu Đồ (Visual)
                   </button>
                 </div>
+              </div>
+
+              {/* Subtype select */}
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
+                  Phân Loại Dạng Đề Chi Tiết (Subtype)
+                </label>
+                {taskType === 'TASK_1' ? (
+                  <select
+                    value={taskSubtype}
+                    onChange={(e) => setTaskSubtype(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border-2 border-retro-border bg-white outline-none focus:ring-2 focus:ring-retro-navy font-medium"
+                  >
+                    <option value="TASK1_DATA">📈 Biểu đồ số liệu (Line / Bar / Pie / Table)</option>
+                    <option value="TASK1_MAP">📍 Bản đồ quy hoạch / biến đổi (Map Changes)</option>
+                    <option value="TASK1_PROCESS">⚙️ Quy trình sản xuất / vòng đời (Process Diagram)</option>
+                    <option value="TASK1_MIXED">📊 Biểu đồ kết hợp (Mixed Charts: Table + Bar/Pie)</option>
+                  </select>
+                ) : (
+                  <select
+                    value={taskSubtype}
+                    onChange={(e) => setTaskSubtype(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border-2 border-retro-border bg-white outline-none focus:ring-2 focus:ring-retro-navy font-medium"
+                  >
+                    <option value="T2_OPINION">💭 Opinion (Agree / Disagree / To what extent)</option>
+                    <option value="T2_DISCUSSION">⚖️ Discussion (Discuss both views and give your opinion)</option>
+                    <option value="T2_ADV_DISADV">⚖️ Advantages & Disadvantages (or Outweigh)</option>
+                    <option value="T2_PROBLEM_SOLUTION">💡 Problem / Cause & Solution (Nguyên nhân & Giải pháp)</option>
+                    <option value="T2_TWO_PART">❓ Two-part / Direct Question (Câu hỏi kép trực tiếp)</option>
+                  </select>
+                )}
               </div>
 
               {/* Title */}

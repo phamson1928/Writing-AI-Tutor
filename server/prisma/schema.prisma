@@ -10,10 +10,12 @@ generator client {
 model TopicPrompt {
   id              String         @id @default(uuid())
   taskType        String         // "TASK_1" | "TASK_2"
+  taskSubtype     String?        // "TASK1_DATA" | "TASK1_MAP" | "TASK1_PROCESS" | "TASK1_MIXED" | "T2_OPINION" | "T2_DISCUSSION" | "T2_ADV_DISADV" | "T2_PROBLEM_SOLUTION" | "T2_TWO_PART" | "T2_HYBRID"
   title           String
   questionText    String
   imageUrl        String?        // Đường dẫn file ảnh upload cho Task 1
   chartDataJson   String?        // Dữ liệu trích xuất từ Vision AI cho Task 1 (JSON string)
+  requirementsJson String?       // Danh sách yêu cầu bắt buộc (cho Task 2 hoặc Task 1) dưới dạng JSON
   category        String         @default("General") // "Education", "Environment", "Technology", etc.
   createdAt       DateTime       @default(now())
   
@@ -49,6 +51,9 @@ model Evaluation {
   lrScore             Float      // Lexical Resource
   graScore            Float      // Grammatical Range & Accuracy
   
+  taskSubtype         String?    // Subtype của đề khi chấm (TASK1_MAP, T2_OPINION...)
+  appliedCapsJson     String?    // Danh sách các cap cứng đã kích hoạt (JSON array)
+  criteriaDetailJson  String?    // Chi tiết 4 tiêu chí: band, bằng chứng, điểm mạnh, điểm yếu, lý do chưa cao hơn, cách lên band
   ideaAnalysisJson    String     // Phân tích ý hợp lệ, ý thiếu, ý lạc đề, cách triển khai (JSON)
   detailedErrorsJson  String     // Danh sách lỗi ngữ pháp, collocation, diễn đạt chưa tự nhiên (JSON)
   upgradedEssay       String     // Đúng 1 bản nâng cấp chuẩn theo aim band

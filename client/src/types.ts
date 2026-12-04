@@ -1,13 +1,84 @@
 export interface TopicPrompt {
   id: string;
   taskType: 'TASK_1' | 'TASK_2';
+  taskSubtype?: string;
   title: string;
   questionText: string;
   imageUrl?: string;
   chartDataJson?: string;
+  requirementsJson?: string;
   category: string;
   createdAt: string;
   _count?: { essays: number };
+  essays?: Array<{
+    id: string;
+    status: string;
+    wordCount: number;
+    aimBand: number;
+    updatedAt: string;
+    evaluation?: {
+      overallBand: number;
+      taTrScore?: number;
+      ccScore?: number;
+      lrScore?: number;
+      graScore?: number;
+    };
+  }>;
+}
+
+export interface AppliedCap {
+  rule: string;
+  criterion: string;
+  maxBand: number;
+  reason: string;
+}
+
+export interface CriterionDetail {
+  score: number;
+  label: string;
+  evidenceQuotes: string[];
+  strengths: string[];
+  weaknesses: string[];
+  whyNotHigher: string;
+  howToReachNextBand: string;
+  feedbackText: string;
+}
+
+export interface EvaluationResultData {
+  id?: string;
+  essayId: string;
+  overallBand: number;
+  taTrScore: number;
+  ccScore: number;
+  lrScore: number;
+  graScore: number;
+  taskSubtype?: string;
+  appliedCaps?: AppliedCap[];
+  criteriaDetail?: {
+    taTr?: CriterionDetail;
+    cc?: CriterionDetail;
+    lr?: CriterionDetail;
+    gra?: CriterionDetail;
+    appliedCaps?: AppliedCap[];
+  };
+  ideaAnalysis: {
+    taTrFeedback?: string;
+    ccFeedback?: string;
+    lrFeedback?: string;
+    graFeedback?: string;
+    wellDevelopedIdeas: string[];
+    weakOrOffTopicIdeas: string[];
+    keyMissingIdeas: string[];
+    elaborationAdvice: string;
+  };
+  detailedErrors: Array<{
+    type: string;
+    original: string;
+    suggested: string;
+    explanationVi: string;
+  }>;
+  upgradedEssay: string;
+  createdAt?: string;
 }
 
 export interface Essay {

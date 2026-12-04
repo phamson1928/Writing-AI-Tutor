@@ -10,6 +10,11 @@ export class ExaminerController {
     return this.examinerService.evaluateEssay(essayId);
   }
 
+  @Post(':essayId/upgrade')
+  async upgradeEssay(@Param('essayId') essayId: string) {
+    return this.examinerService.generateUpgradedEssay(essayId);
+  }
+
   @Get(':essayId')
   async getEvaluation(@Param('essayId') essayId: string) {
     return this.examinerService.getEvaluationByEssayId(essayId);

@@ -58,9 +58,11 @@ export class PromptsController {
     @Body()
     body: {
       taskType: string;
+      taskSubtype?: string;
       title: string;
       questionText: string;
       category?: string;
+      requirementsJson?: string;
     },
     @UploadedFile() file?: Express.Multer.File,
   ) {
@@ -86,11 +88,13 @@ export class PromptsController {
 
     return this.promptsService.create({
       taskType: body.taskType,
+      taskSubtype: body.taskSubtype,
       title: body.title,
       questionText: body.questionText,
       category: body.category,
       imageUrl,
       chartDataJson,
+      requirementsJson: body.requirementsJson,
     });
   }
 

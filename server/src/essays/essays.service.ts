@@ -145,8 +145,12 @@ export class EssaysService {
 
   async deleteEssay(id: string) {
     await this.getById(id);
-    return this.prisma.essay.delete({
-      where: { id },
+    return this.prisma.$transaction(async (tx) => {
+      await tx.evaluation.deleteMany({ where: { essayId: id } });
+      await tx.tutorMessage.deleteMany({ where: { essayId: id } });
+      await tx.errorRecord.deleteMany({ where: { essayId: id } });
+      await tx.notebookItem.updateMany({ where: { essayId: id }, data: { essayId: null } });
+      return tx.essay.delete({ where: { id } });
     });
   }
 

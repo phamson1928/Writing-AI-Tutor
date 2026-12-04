@@ -46,14 +46,29 @@ export function App() {
     }
   };
 
-  // Fetch prompts
+  // Fetch prompts & attach latest essays
   const fetchPrompts = async () => {
     try {
       setLoadingPrompts(true);
-      const res = await fetch('/api/prompts');
-      if (res.ok) {
-        const data = await res.json();
-        setPrompts(data);
+      const [promptsRes, essaysRes] = await Promise.all([
+        fetch('/api/prompts'),
+        fetch('/api/essays'),
+      ]);
+
+      if (promptsRes.ok) {
+        const promptsData: TopicPrompt[] = await promptsRes.json();
+        const essaysData: any[] = essaysRes.ok ? await essaysRes.json() : [];
+
+        // Attach all essays for each prompt so status & band are 100% accurate
+        const mergedPrompts = promptsData.map((p) => {
+          const matchingEssays = essaysData.filter((e) => e.promptId === p.id);
+          return {
+            ...p,
+            essays: matchingEssays.length > 0 ? matchingEssays : (p.essays || []),
+          };
+        });
+
+        setPrompts(mergedPrompts);
       }
     } catch (err) {
       console.error('Fetch prompts error:', err);
@@ -114,6 +129,7 @@ export function App() {
     setActiveEssay(null);
     setActiveEvaluation(null);
     setCurrentTab('prompts');
+    fetchPrompts();
   };
 
   return (
@@ -123,6 +139,9 @@ export function App() {
         setCurrentTab={(tab) => {
           setActiveEvaluation(null);
           setCurrentTab(tab);
+          if (tab === 'prompts') {
+            fetchPrompts();
+          }
         }}
         ollamaStatus={ollamaStatus}
         hasActiveEssay={!!activeEssay}
@@ -136,6 +155,7 @@ export function App() {
             prompts={prompts}
             loading={loadingPrompts}
             onSelectPrompt={handleSelectPrompt}
+            onOpenEvaluation={handleOpenEvaluationFromHistory}
             onRefresh={fetchPrompts}
             onOpenFlashcards={handleOpenFlashcards}
           />

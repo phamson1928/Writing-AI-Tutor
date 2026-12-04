@@ -42,10 +42,18 @@ export const HistoryAnalyticsView: React.FC<HistoryAnalyticsViewProps> = ({
 
       if (overviewRes.ok) {
         const ov = await overviewRes.json();
+        if (ov && ov.bandTrend && Array.isArray(ov.bandTrend)) {
+          // Sort descending: newest test at index 0 (top)
+          ov.bandTrend.sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        }
         setOverview(ov);
       }
       if (essaysRes.ok) {
         const es = await essaysRes.json();
+        if (Array.isArray(es)) {
+          // Sort descending: newest essay at index 0 (top)
+          es.sort((a: any, b: any) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+        }
         setEssays(es);
       }
     } catch (err) {
@@ -253,7 +261,14 @@ export const HistoryAnalyticsView: React.FC<HistoryAnalyticsViewProps> = ({
                         <span className="text-[8px] font-pixel text-amber-300">BAND</span>
                       </div>
                       <div>
-                        <h4 className="font-extrabold text-sm text-zinc-900 line-clamp-1">{item.title}</h4>
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-extrabold text-sm text-zinc-900 line-clamp-1">{item.title}</h4>
+                          {idx === 0 && (
+                            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500 text-white shadow-xs">
+                              MỚI NHẤT
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-2 text-xs text-zinc-500 mt-0.5">
                           <span>{item.date}</span>
                           <span>•</span>
@@ -289,7 +304,7 @@ export const HistoryAnalyticsView: React.FC<HistoryAnalyticsViewProps> = ({
               </p>
             </div>
           ) : (
-            essays.map((essay) => {
+            essays.map((essay, idx) => {
               const hasEvaluation = !!essay.evaluation;
               const isReviewed = essay.status === 'REVIEWED';
 
@@ -300,6 +315,11 @@ export const HistoryAnalyticsView: React.FC<HistoryAnalyticsViewProps> = ({
                 >
                   <div className="space-y-1.5 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      {idx === 0 && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500 text-white shadow-xs">
+                          MỚI NHẤT
+                        </span>
+                      )}
                       <span className="text-[10px] font-pixel font-bold px-2 py-0.5 rounded bg-[#285737] text-white border border-retro-border">
                         {essay.prompt.taskType}
                       </span>
